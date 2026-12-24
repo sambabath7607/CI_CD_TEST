@@ -1,0 +1,29 @@
+cat > .gitignore << 'EOF'
+# Environnement virtuel
+venv/
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+
+# Base et fichiers générés par Django
+db.sqlite3
+media/
+staticfiles/
+
+# PyCharm
+.idea/
+
+# Tests
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Système
+.DS_Store
+Thumbs.db
+EOF
