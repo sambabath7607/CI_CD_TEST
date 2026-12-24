@@ -1,11 +1,8 @@
-name: CI
+name: CI_CD_TEST
 on:
   push:
     branches:
       - main
-
-
-
 jobs:
   test:
     runs-on: ubuntu-latest
