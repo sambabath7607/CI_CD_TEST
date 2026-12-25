@@ -1,24 +1,326 @@
-name: CI_CD_TEST
+# =====================================================================
+# tests_complet.yml : à placer dans .github/workflows/
+#
+#   PARTIE 1  name / run-name   le nom affiché
+#   PARTIE 2  on                QUAND le workflow démarre
+#   PARTIE 3  réglages globaux  permissions, env, defaults, concurrency
+#   PARTIE 4  jobs              QUOI faire
+#       Job 1  bases            les étapes, les variables, les sorties
+#       Job 2  tests_python     de vrais tests, sur plusieurs versions
+#       Job 3  tests_base       des tests avec une base PostgreSQL
+#       Job 4  rapport          un job qui attend les autres
+#
+# Ligne normale            = active
+# Ligne « # option : »     = autre possibilité, à activer en retirant le #
+# =====================================================================
+
+
+# ============================ PARTIE 1 : NOM ==========================
+name: Tests complets                        # nom dans l'onglet Actions
+run-name: "Tests lancés par ${{ github.actor }} (${{ github.event_name }})"
+
+
+# ======================== PARTIE 2 : DÉCLENCHEURS =====================
 on:
+  # --- À la main : bouton « Run workflow » dans l'onglet Actions ------
+  # Le bouton apparaît seulement si ce fichier est sur la branche par défaut.
+  workflow_dispatch:
+    inputs:
+      etape:
+        description: "Quel job lancer ?"
+        type: choice                        # autres types : string, boolean, number, environment
+        required: true
+        default: toutes
+        options:
+          - toutes
+          - 1_bases
+          - 2_tests_python
+          - 3_tests_base
+      faire_echouer:
+        description: "Ajouter un test faux pour voir un échec"
+        type: boolean
+        default: false
+
+  # --- À chaque git push ----------------------------------------------
   push:
-    branches:
-      - main
+    branches: [main, master]
+    # option : branches-ignore: [brouillon]     (jamais avec branches)
+    # option : tags: ["v*"]                     quand on pousse un tag v1.0
+    # option : paths: ["**.py"]                 seulement si un .py a changé
+    # option : paths-ignore: ["**.md"]          (jamais avec paths)
+
+  # --- À chaque pull request ------------------------------------------
+  pull_request:
+    branches: [main, master]
+    # option : types: [opened, synchronize, reopened, closed]
+
+  # --- Autres déclencheurs --------------------------------------------
+  # option : selon l'horaire (minute heure jour mois jour_semaine, en UTC)
+  schedule:
+    - cron: "15 6 * * 1-5"                    du lundi au vendredi, 6 h 15 UTC
+  # option : quand on publie une release
+  release:
+    types: [published]
+  # option : appelé par un autre workflow
+  workflow_call:
+
+
+# ====================== PARTIE 3 : RÉGLAGES GLOBAUX ===================
+# Droits du jeton automatique GITHUB_TOKEN. Valeurs : read, write, none.
+permissions:
+  contents: read                            # lire le code
+  # option : contents: write                pousser du code, créer une release
+  # option : pull-requests: write           commenter une pull request
+  # option : issues: write                  créer une issue
+
+# Variables visibles dans TOUS les jobs.
+env:
+  NOM_PROJET: demo_github_actions
+
+# Réglages par défaut de toutes les commandes « run ».
+defaults:
+  run:
+    shell: bash                             # autres : sh, pwsh, powershell, cmd, python
+    # option : working-directory: ./backend
+
+# Un seul lancement à la fois par branche.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true                  # annule l'ancien si un nouveau arrive
+
+
+# =========================== PARTIE 4 : JOBS ==========================
+# Les jobs partent EN MÊME TEMPS, chacun sur sa propre machine neuve.
+# Pour les mettre à la suite, on utilise « needs » (voir job 4).
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      #- uses: actions/checkout@v4
-      - run: git clone https://github.com/${{ github.repository }}.git .
-      - run: git checkout ${{ github.sha }}
-      - run: ls -la
-      - uses: actions/setup-python@v4
-        with:
-          python-version: "3.14"
-      - name: installer django
+
+  # -------------------------- JOB 1 : LES BASES -----------------------
+  bases:
+    name: "Job 1 - Les bases"
+    runs-on: ubuntu-latest                  # autres : windows-latest, macos-latest, self-hosted
+    timeout-minutes: 5                      # arrêt forcé après 5 min (défaut : 360)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.etape == 'toutes' || inputs.etape == '1_bases' }}
+    # option : environment: production      protection et secrets par environnement
+    # option : continue-on-error: true      un échec ici ne bloque pas le workflow
+
+    env:                                    # variables de CE job seulement
+      NIVEAU: job
+
+    outputs:                                # valeurs données aux autres jobs
+      date_du_jour: ${{ steps.calcul_date.outputs.date_du_jour }}
+
+    steps:                                  # exécutées une par une, de haut en bas
+      # Une étape contient soit « uses » (action toute faite), soit « run » (commande).
+      - name: "1.1 Récupérer le code du dépôt"
+        uses: actions/checkout@v7           # action@version
+        with:                               # paramètres de l'action
+          fetch-depth: 1                    # 1 = dernier commit, 0 = tout l'historique
+          # option : ref: develop           prendre une autre branche
+          # option : submodules: true       prendre aussi les sous-modules
+          # option : path: mon_code         ranger le code dans un sous-dossier
+
+      - name: "1.2 Une commande sur une ligne"
+        run: ls -la
+
+      - name: "1.3 Plusieurs commandes"
+        run: |                              # le | garde les retours à la ligne
+          echo "Machine : $RUNNER_OS"
+          echo "Dossier : $(pwd)"
+
+      - name: "1.4 Les variables"
+        env:                                # variables de CETTE étape seulement
+          BRANCHE: ${{ github.ref_name }}
+          # option : lire un secret (Settings > Secrets and variables > Actions)
+          # MA_CLE: ${{ secrets.MA_CLE }}
+          # option : lire une variable non secrète du dépôt
+          # MON_URL: ${{ vars.MON_URL }}
         run: |
-          pip install django
-          python manage.py  check 
-          python manage.py  test 
-          
+          echo "Workflow : $NOM_PROJET"
+          echo "Job      : $NIVEAU"
+          echo "Étape    : $BRANCHE"
 
+      - name: "1.5 Créer une valeur"
+        id: calcul_date                     # id = pour relire cette étape plus tard
+        run: |
+          echo "date_du_jour=$(date +%F)" >> "$GITHUB_OUTPUT"
+          echo "MESSAGE=bonjour" >> "$GITHUB_ENV"
+          # GITHUB_OUTPUT : sortie de l'étape
+          # GITHUB_ENV    : variable pour les étapes suivantes du même job
 
+      - name: "1.6 Relire la valeur"
+        env:
+          DATE_LUE: ${{ steps.calcul_date.outputs.date_du_jour }}
+        run: echo "$MESSAGE, nous sommes le $DATE_LUE"
+
+      - name: "1.7 Une étape qui a le droit d'échouer"
+        continue-on-error: true
+        timeout-minutes: 1
+        run: exit 1                         # 0 = succès, tout autre code = échec
+
+      # Conditions possibles avec if :
+      #   success()    si tout va bien (défaut)
+      #   failure()    si une étape avant a échoué
+      #   always()     dans tous les cas
+      #   cancelled()  si le workflow est annulé
+      - name: "1.8 Seulement en cas d'échec"
+        if: ${{ failure() }}
+        run: echo "Une étape a échoué"
+
+  # ------------------------ JOB 2 : TESTS PYTHON ----------------------
+  tests_python:
+    name: "Job 2 - Python ${{ matrix.python }} sur ${{ matrix.os }}"
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.etape == 'toutes' || inputs.etape == '2_tests_python' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+
+    strategy:                               # répète le job pour chaque combinaison
+      fail-fast: false                      # false = les autres continuent si l'un échoue
+      # option : max-parallel: 2            deux copies à la fois au maximum
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.12", "3.13"]            # guillemets obligatoires : 3.10 deviendrait 3.1
+        include:                            # ajouter une combinaison précise
+          - os: windows-latest
+            python: "3.13"
+        # option : exclude:                 retirer une combinaison
+        #   - os: ubuntu-latest
+        #     python: "3.12"
+
+    steps:
+      - name: "2.1 Récupérer le code"
+        uses: actions/checkout@v7
+
+      - name: "2.2 Installer Python"
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          # option : cache: pip             plus rapide, exige requirements.txt ou pyproject.toml
+          # option : python-version-file: .python-version
+
+      - name: "2.3 Installer les outils de test"
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest
+          # vrai projet : pip install -r requirements.txt
+
+      # Cette étape fabrique un petit programme pour que tout marche même
+      # dans un dépôt vide. Dans un vrai projet, on la supprime.
+      - name: "2.4 Créer un exemple à tester"
+        run: |
+          mkdir -p demo_tests
+          cat > demo_tests/calcul.py << 'FIN'
+          def addition(a, b):
+              return a + b
+          FIN
+          cat > demo_tests/test_calcul.py << 'FIN'
+          from calcul import addition
+
+          def test_addition():
+              assert addition(2, 3) == 5
+          FIN
+
+      - name: "2.5 Ajouter un test faux (si la case est cochée)"
+        if: ${{ inputs.faire_echouer }}
+        run: |
+          cat > demo_tests/test_faux.py << 'FIN'
+          from calcul import addition
+
+          def test_faux():
+              assert addition(2, 2) == 5
+          FIN
+
+      - name: "2.6 Lancer les tests"
+        working-directory: demo_tests       # dossier où la commande s'exécute
+        run: pytest -v --junitxml=resultats.xml
+        # vrai projet    : pytest
+        # projet Django  : python manage.py test
+
+      - name: "2.7 Garder le rapport"
+        if: ${{ !cancelled() }}             # même si les tests ont échoué
+        uses: actions/upload-artifact@v7
+        with:
+          name: rapport-${{ matrix.os }}-${{ matrix.python }}   # un nom unique par copie
+          path: demo_tests/resultats.xml
+          if-no-files-found: error          # autres : warn (défaut), ignore
+          retention-days: 7                 # suppression après 7 jours
+
+  # ------------------- JOB 3 : TESTS AVEC UNE BASE --------------------
+  tests_base:
+    name: "Job 3 - Tests avec PostgreSQL"
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.etape == 'toutes' || inputs.etape == '3_tests_base' }}
+    runs-on: ubuntu-latest                  # les services exigent Linux
+    timeout-minutes: 10
+
+    services:                               # conteneurs Docker démarrés avant les étapes
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: testeur
+          POSTGRES_PASSWORD: motdepasse_test    # base jetable ; un vrai mot de passe va dans secrets
+          POSTGRES_DB: base_test
+        ports:
+          - 5432:5432                       # port machine:port conteneur
+        options: >-
+          --health-cmd "pg_isready -U testeur -d base_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      # option : redis:
+      #   image: redis:7
+      #   ports: ["6379:6379"]
+
+    steps:
+      - name: "3.1 Installer Python"
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: "3.2 Installer le connecteur PostgreSQL"
+        run: pip install "psycopg[binary]"
+
+      - name: "3.3 Écrire et relire dans la base"
+        env:
+          URL_BASE: postgresql://testeur:motdepasse_test@localhost:5432/base_test
+        shell: python                       # le bloc run est du Python, pas du bash
+        run: |
+          import os, psycopg
+          with psycopg.connect(os.environ["URL_BASE"]) as connexion:
+              connexion.execute("CREATE TABLE produits (nom text)")
+              connexion.execute("INSERT INTO produits VALUES ('clavier')")
+              nom = connexion.execute("SELECT nom FROM produits").fetchone()[0]
+          assert nom == "clavier"
+          print("La base fonctionne :", nom)
+
+  # -------------------------- JOB 4 : RAPPORT -------------------------
+  rapport:
+    name: "Job 4 - Rapport final"
+    needs: [bases, tests_python, tests_base]    # attend la fin de ces trois jobs
+    if: ${{ !cancelled() }}                 # sans cette ligne : sauté si un job échoue ou est sauté
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: "4.1 Récupérer les rapports du job 2"
+        if: ${{ needs.tests_python.result != 'skipped' }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: rapport-*                # tous les artefacts qui commencent ainsi
+          path: rapports
+          # option : merge-multiple: true   tout mettre dans un seul dossier
+
+      - name: "4.2 Écrire le résumé"
+        env:
+          DATE: ${{ needs.bases.outputs.date_du_jour }}
+          BASES: ${{ needs.bases.result }}        # success, failure, cancelled ou skipped
+          PYTHON: ${{ needs.tests_python.result }}
+          BASE: ${{ needs.tests_base.result }}
+        run: |
+          {
+            echo "## Résultat des tests"
+            echo ""
+            echo "| Job | Résultat |"
+            echo "| --- | --- |"
+            echo "| 1 Bases ($DATE) | $BASES |"
+            echo "| 2 Python | $PYTHON |"
+            echo "| 3 PostgreSQL | $BASE |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # GITHUB_STEP_SUMMARY : texte affiché sur la page du lancement
